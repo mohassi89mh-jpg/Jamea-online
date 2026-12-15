@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pipesim-nc8a": {
+      "command": "python",
+      "args": ["C:\\Users\\mohamed hassi\\Desktop\\hamada\\pipesim_mcp\\pipesim_mcp_server.py"],
+      "env": { "PIPESIM_MODEL": "C:\\Users\\mohamed hassi\\Desktop\\hamada\\V-25_NC8.pips" }
+    }
+  }
+}

@@ -33,6 +33,11 @@ RES_X, RES_Y = 1080, 1920            # portrait. Use 1920 x 1080 for landscape.
 FPS, F_START, F_END = 24, 1, 150
 SAMPLES = 96
 
+# Cycles' shadow catcher only composites against the *world*, not against other geometry. Because the photo is a
+# geometry plane, enabling it blanks the pavement. Turn it on only if you render with Film > Transparent and
+# Alpha-Over onto the plate in the compositor.
+SHADOW_CATCHER = False
+
 CAM_Z        = 1.6                   # camera height (m)
 LENS         = 35.0
 HORIZON_V    = 0.385                 # where the far river bank sits in the frame (0 = top, 1 = bottom)
@@ -330,7 +335,12 @@ def build_camera_and_projection(scene, coll):
     ground = mesh_op(bpy.ops.mesh.primitive_plane_add, "Ground_ShadowCatcher", coll,
                      size=1, location=(0, 1.0, 0.0))
     ground.scale = (40, 11.0, 1)          # y from -4.5 .. 6.5  (rail line ~ y 4.5-6)
-    ground.is_shadow_catcher = True
+    ground.is_shadow_catcher = SHADOW_CATCHER
+    if not SHADOW_CATCHER:                 # invisible light-receiver so the photo's pavement stays visible
+        gm, gnt = new_mat("MAT_Ground_Invisible")
+        tr = gnt.nodes.new("ShaderNodeBsdfTransparent"); go = gnt.nodes.new("ShaderNodeOutputMaterial")
+        gnt.links.new(tr.outputs[0], go.inputs["Surface"])
+        ground.data.materials.append(gm)
     return cam
 
 
@@ -572,10 +582,7 @@ def build_signs(coll):
 def build_rain(scene, coll):
     # streak instance (long axis = X so "velocity" rotation lines it up with the fall direction)
     streak = mesh_op(bpy.ops.mesh.primitive_cylinder_add, "RainStreak_Instance", coll,
-                     radius=0.0045, depth=0.9, vertices=6, location=(0, -50, -50), rotation=(0, math.pi / 2, 0))
-    bpy.ops.object.select_all(action="DESELECT")
-    streak.select_set(True); bpy.context.view_layer.objects.active = streak
-    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+                     radius=0.0045, depth=0.9, vertices=6, location=(0, -50, -50))
     m, nt = new_mat("MAT_Rain")
     em = nt.nodes.new("ShaderNodeEmission"); em.inputs["Color"].default_value = (0.7, 0.85, 1.0, 1); em.inputs["Strength"].default_value = 3.0
     tr = nt.nodes.new("ShaderNodeBsdfTransparent")
@@ -594,9 +601,9 @@ def build_rain(scene, coll):
     ps = ps_mod.settings
     ps.name = "RainSettings"
     ps.type = "EMITTER"
-    ps.count = 32000
+    ps.count = 42000
     ps.frame_start, ps.frame_end = -30, F_END          # pre-roll so rain already falls on frame 1
-    ps.lifetime, ps.lifetime_random = 22, 0.15
+    ps.lifetime, ps.lifetime_random = 40, 0.1
     ps.emit_from = "FACE"; ps.use_emit_random = True
     ps.normal_factor = -7.0                             # shoot downward from the up-facing plane
     ps.object_align_factor = (1.2, 0.0, 0.0)            # slight wind slant
@@ -605,7 +612,7 @@ def build_rain(scene, coll):
     ps.effector_weights.gravity = 1.0
     ps.render_type = "OBJECT"; ps.instance_object = streak
     ps.particle_size = 1.0; ps.size_random = 0.45
-    ps.use_rotations = True; ps.rotation_mode = "VEL"
+    ps.use_rotations = False                           # streak is modelled vertical (long axis Z)
     emitter.show_instancer_for_render = False           # hide the plane itself, keep the rain
     emitter.show_instancer_for_viewport = False
     ps.display_percentage = 15
@@ -635,7 +642,7 @@ def build_water(coll):
     bsdf.inputs["Metallic"].default_value = 0.0
     bsdf.inputs["IOR"].default_value = 1.33
     tr = N.new("ShaderNodeBsdfTransparent")
-    mx = N.new("ShaderNodeMixShader"); mx.inputs["Fac"].default_value = 0.62       # keep part of the real river visible
+    mx = N.new("ShaderNodeMixShader"); mx.inputs["Fac"].default_value = 0.62 if os.path.exists(FG_MASK_PATH) else 0.40   # without a matte the water would also mirror/cover the man
     out = N.new("ShaderNodeOutputMaterial")
     L.new(tc.outputs["Object"], mp.inputs["Vector"])
     L.new(mp.outputs[0], noise.inputs["Vector"]); L.new(mp.outputs[0], wave.inputs["Vector"])
@@ -843,8 +850,11 @@ def build():
 if __name__ == "__main__":
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     scene = build()
+    if "--range" in argv:
+        i = argv.index("--range")
+        scene.frame_start, scene.frame_end = int(argv[i + 1]), int(argv[i + 2])
     if "--preview" in argv:
-        scene.render.resolution_percentage = 25
+        scene.render.resolution_percentage = int(os.environ.get("PREVIEW_PCT", 25))
         scene.cycles.samples = 24
     if "--frame" in argv:
         f = int(argv[argv.index("--frame") + 1])
